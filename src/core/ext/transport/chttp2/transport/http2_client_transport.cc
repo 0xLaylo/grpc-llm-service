@@ -406,25 +406,34 @@ Http2Status Http2ClientTransport::ProcessHttp2SettingsFrame(
     on_receive_settings_ = nullptr;
   }
 
-  // TODO(tjagtap) : [PH2][P2] Decide later if we want this only for AckLastSend
-  // or does any other operation also need this lock.
-  MutexLock lock(&transport_mutex_);
   if (!frame.ack) {
     // Check if the received settings have legal values
     Http2Status status = ValidateSettingsValues(frame.settings);
     if (!status.IsOk()) {
       return status;
     }
-    // TODO(tjagtap) : [PH2][P1]
-    // Apply the new settings
-    // Quickly send the ACK to the peer once the settings are applied
+    http2::Http2ErrorCode error_code = http2::Http2ErrorCode::kNoError;
+    {
+      // TODO(tjagtap) : [PH2][P1] Decide later if we need this lock.
+      MutexLock lock(&transport_mutex_);
+      // TODO(tjagtap) [PH2][P2] Check if this is the best place to put this.
+      error_code = settings_.ApplyIncomingSettings(frame.settings);
+    }
+    if (error_code != http2::Http2ErrorCode::kNoError) {
+      return Http2Status::Http2ConnectionError(
+          error_code, "Received invalid settings from the peer.");
+    }
+    SpawnGuardedTransportParty("SettingsAck", TriggerWriteCycle());
   } else {
+    // TODO(tjagtap) : [PH2][P1] Decide later if we need this lock.
+    MutexLock lock(&transport_mutex_);
     // Process the SETTINGS ACK Frame
     if (settings_.AckLastSend()) {
-      // TODO(tjagtap) [PH2][P1][Settings] Fix this bug ASAP.
-      // Causing DCHECKS to fail because of incomplete plumbing.
-      // This is a bug.
-      // transport_settings_.OnSettingsAckReceived();
+      transport_settings_.OnSettingsAckReceived();
+      parser_.hpack_table()->SetMaxBytes(settings_.acked().header_table_size());
+      ActOnFlowControlAction(flow_control_.SetAckedInitialWindow(
+                                 settings_.acked().initial_window_size()),
+                             /*stream=*/nullptr);
     } else {
       // TODO(tjagtap) [PH2][P4] : The RFC does not say anything about what
       // should happen if we receive an unsolicited SETTINGS ACK. Decide if we
@@ -885,6 +894,7 @@ void Http2ClientTransport::NotifyControlFramesWriteDone() {
   }
   ping_manager_.NotifyPingSent(ping_timeout_);
   goaway_manager_.NotifyGoawaySent();
+  SpawnWaitForSettingsTimeout();
 }
 
 auto Http2ClientTransport::SerializeAndWrite(std::vector<Http2Frame>&& frames) {
@@ -1026,6 +1036,7 @@ auto Http2ClientTransport::MultiplexerLoop() {
                   << status;
               return status;
             }
+            self->EnforceLatestSettings();
             self->NotifyControlFramesWriteDone();
             return absl::OkStatus();
           });
@@ -1149,6 +1160,18 @@ void Http2ClientTransport::AddToStreamList(RefCountedPtr<Stream> stream) {
   if (should_wake_periodic_updates) {
     // Release the lock before you wake up another promise on the party.
     WakeupPeriodicUpdatePromise();
+  }
+}
+
+void Http2ClientTransport::MaybeGetSettingsFrame(SliceBuffer& output_buf) {
+  std::optional<Http2Frame> settings_frame = settings_.MaybeSendUpdate();
+  if (settings_frame.has_value()) {
+    Serialize(absl::Span<Http2Frame>(&settings_frame.value(), 1), output_buf);
+    flow_control_.FlushedSettings();
+  }
+  std::optional<Http2Frame> settings_ack = settings_.MaybeSendAck();
+  if (settings_ack.has_value()) {
+    Serialize(absl::Span<Http2Frame>(&settings_ack.value(), 1), output_buf);
   }
 }
 

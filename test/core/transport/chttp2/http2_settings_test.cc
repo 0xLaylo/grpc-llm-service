@@ -14,6 +14,10 @@
 
 #include "src/core/ext/transport/chttp2/transport/http2_settings.h"
 
+#include <optional>
+#include <vector>
+
+#include "src/core/ext/transport/chttp2/transport/frame.h"
 #include "src/core/ext/transport/chttp2/transport/http2_settings_manager.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -528,6 +532,24 @@ MATCHER_P(SettingsFrame, settings, "") {
   }
   return true;
 }
+
+MATCHER(IsSettingsAck, "") {
+  if (!arg.has_value()) {
+    *result_listener << "Expected a settings ack frame, got nothing";
+    return false;
+  }
+  if (!arg->ack) {
+    *result_listener
+        << "Expected an ack frame, got a settings frame with ack=false";
+    return false;
+  }
+  if (!arg->settings.empty()) {
+    *result_listener << "Expected an ack frame to have no settings";
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 TEST(Http2SettingsManagerTest, ImmediatelyNeedsToSend) {
@@ -636,6 +658,39 @@ TEST(Http2SettingsManagerTest,
       {Http2Settings::kGrpcAllowSecurityFrameWireId, 0}};
   EXPECT_EQ(settings_manager.ApplyIncomingSettings(settings2),
             Http2ErrorCode::kConnectError);
+}
+
+TEST(Http2SettingsManagerTest, NoAckNeededInitially) {
+  Http2SettingsManager settings_manager;
+  EXPECT_EQ(settings_manager.MaybeSendAck(), std::nullopt);
+}
+
+TEST(Http2SettingsManagerTest, AckNeededAfterEmptySettings) {
+  Http2SettingsManager settings_manager;
+  EXPECT_EQ(settings_manager.ApplyIncomingSettings({}),
+            Http2ErrorCode::kNoError);
+  EXPECT_THAT(settings_manager.MaybeSendAck(), IsSettingsAck());
+  EXPECT_EQ(settings_manager.MaybeSendAck(), std::nullopt);
+}
+
+TEST(Http2SettingsManagerTest, AckNeededAfterValidSettings) {
+  Http2SettingsManager settings_manager;
+  std::vector<Http2SettingsFrame::Setting> settings = {
+      {Http2Settings::kHeaderTableSizeWireId, 1000},
+      {Http2Settings::kMaxConcurrentStreamsWireId, 200}};
+  EXPECT_EQ(settings_manager.ApplyIncomingSettings(settings),
+            Http2ErrorCode::kNoError);
+  EXPECT_THAT(settings_manager.MaybeSendAck(), IsSettingsAck());
+  EXPECT_EQ(settings_manager.MaybeSendAck(), std::nullopt);
+}
+
+TEST(Http2SettingsManagerTest, NoAckAfterInvalidSettings) {
+  Http2SettingsManager settings_manager;
+  std::vector<Http2SettingsFrame::Setting> settings = {
+      {Http2Settings::kMaxFrameSizeWireId, 16383}};
+  EXPECT_EQ(settings_manager.ApplyIncomingSettings(settings),
+            Http2ErrorCode::kProtocolError);
+  EXPECT_EQ(settings_manager.MaybeSendAck(), std::nullopt);
 }
 
 }  // namespace grpc_core

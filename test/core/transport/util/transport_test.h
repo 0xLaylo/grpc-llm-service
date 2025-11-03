@@ -43,7 +43,8 @@ class TransportTest : public ::testing::Test {
     return CoreConfiguration::Get()
         .channel_args_preconditioning()
         .PreconditionChannelArgs(nullptr)
-        .Set(GRPC_ARG_ENABLE_CHANNELZ, true);
+        .Set(GRPC_ARG_ENABLE_CHANNELZ, true)
+        .Set("grpc.http2.settings_timeout", 20000);
   }
 
   RefCountedPtr<Arena> MakeArena() {

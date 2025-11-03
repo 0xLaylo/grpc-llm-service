@@ -1363,6 +1363,11 @@ TEST_F(Http2ClientTransportTest, TestFlowControlWindow) {
       });
   mock_endpoint.ExpectWrite(
       {
+          helper_.EventEngineSliceFromHttp2SettingsFrameAck(),
+      },
+      event_engine().get());
+  mock_endpoint.ExpectWrite(
+      {
           helper_.EventEngineSliceFromHttp2WindowUpdateFrame(0, 4128769),
       },
       event_engine().get());

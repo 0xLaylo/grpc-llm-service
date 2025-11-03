@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <optional>
 #include <queue>
+#include <vector>
 
 #include "src/core/channelz/property_list.h"
 #include "src/core/ext/transport/chttp2/transport/frame.h"
@@ -60,10 +61,11 @@ class Http2SettingsManager {
   // peer. Transport MUST send a frame returned by this function to the peer.
   // This function is not idempotent.
   std::optional<Http2SettingsFrame> MaybeSendUpdate();
+  std::optional<Http2SettingsFrame> MaybeSendAck();
 
   // To be called from a promise based HTTP2 transport only
   http2::Http2ErrorCode ApplyIncomingSettings(
-      std::vector<Http2SettingsFrame::Setting>& settings) {
+      const std::vector<Http2SettingsFrame::Setting>& settings) {
     for (const auto& setting : settings) {
       http2::Http2ErrorCode error1 =
           count_updates_.IsUpdatePermitted(setting.id, setting.value, peer_);
@@ -75,6 +77,7 @@ class Http2SettingsManager {
         return error;
       }
     }
+    should_send_ack_ = true;
     return http2::Http2ErrorCode::kNoError;
   }
 
@@ -146,6 +149,7 @@ class Http2SettingsManager {
   Http2Settings acked_;
 
   bool did_previous_settings_promise_resolve_ = true;
+  bool should_send_ack_ = false;
 };
 
 }  // namespace grpc_core

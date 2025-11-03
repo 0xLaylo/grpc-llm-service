@@ -22,6 +22,9 @@
 
 #include <grpc/support/port_platform.h>
 
+#include <cstdint>
+#include <optional>
+
 #include "src/core/ext/transport/chttp2/transport/frame.h"
 #include "src/core/ext/transport/chttp2/transport/http2_settings.h"
 #include "src/core/ext/transport/chttp2/transport/http2_status.h"
@@ -29,6 +32,16 @@
 #include "absl/strings/str_cat.h"
 
 namespace grpc_core {
+
+std::optional<Http2SettingsFrame> Http2SettingsManager::MaybeSendAck() {
+  if (should_send_ack_) {
+    should_send_ack_ = false;
+    Http2SettingsFrame frame;
+    frame.ack = true;
+    return frame;
+  }
+  return std::nullopt;
+}
 
 std::optional<Http2SettingsFrame> Http2SettingsManager::MaybeSendUpdate() {
   if (!IsPreviousSettingsPromiseResolved()) {

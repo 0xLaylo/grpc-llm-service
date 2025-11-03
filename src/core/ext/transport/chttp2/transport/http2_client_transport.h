@@ -412,6 +412,9 @@ class Http2ClientTransport final : public ClientTransport,
   void MarkPeerSettingsResolved() {
     settings_.SetPreviousSettingsPromiseResolved(true);
   }
+  void EnforceLatestSettings() {
+    encoder_.SetMaxTableSize(settings_.peer().header_table_size());
+  }
   auto WaitForSettingsTimeoutDone() {
     return [self = RefAsSubclass<Http2ClientTransport>()](absl::Status status) {
       if (!status.ok()) {
@@ -424,8 +427,7 @@ class Http2ClientTransport final : public ClientTransport,
       }
     };
   }
-  // TODO(tjagtap) : [PH2][P1] : Plumbing. Call this after the SETTINGS frame
-  // has been written to endpoint_.
+
   void SpawnWaitForSettingsTimeout() {
     settings_.SetPreviousSettingsPromiseResolved(false);
     general_party_->Spawn("WaitForSettingsTimeout",
@@ -544,13 +546,7 @@ class Http2ClientTransport final : public ClientTransport,
   }
   auto WaitForPingAck() { return ping_manager_.WaitForPingAck(); }
 
-  void MaybeGetSettingsFrame(SliceBuffer& output_buf) {
-    std::optional<Http2Frame> settings_frame = settings_.MaybeSendUpdate();
-    if (settings_frame.has_value()) {
-      Serialize(absl::Span<Http2Frame>(&settings_frame.value(), 1), output_buf);
-      flow_control_.FlushedSettings();
-    }
-  }
+  void MaybeGetSettingsFrame(SliceBuffer& output_buf);
 
   void MaybeGetWindowUpdateFrames(SliceBuffer& output_buf);
 

@@ -73,8 +73,7 @@ class Http2FrameTestHelper {
         Http2RstStreamFrame{stream_id, error_code});
   }
 
-  EventEngineSlice EventEngineSliceFromHttp2SettingsFrameAck(
-      std::vector<Http2SettingsFrame::Setting> settings) const {
+  EventEngineSlice EventEngineSliceFromHttp2SettingsFrameAck() const {
     return EventEngineSliceFromHttp2Frame(Http2SettingsFrame{true, {}});
   }
 
